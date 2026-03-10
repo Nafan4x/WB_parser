@@ -28,12 +28,8 @@ class ProductCollector:
         return valid_results
 
     async def _worker_wrapper(self, url: str) -> Optional[Dict[str, Any]]:
-        """Обёртка для вызова worker с семафором и обработкой ошибок."""
-        try:
-            return await self.worker(self.semaphore, self.context, url)
-        except Exception as e:
-            logger.error(f"Необработанная ошибка при обработке {url}: {e}")
-            return None
+        """Обёртка для вызова worker с семафором"""
+        return await self.worker(self.semaphore, self.context, url)
 
     async def worker(
         self,
@@ -43,61 +39,67 @@ class ProductCollector:
     ):
         result_dict = None
         async with sem:
-            logger.info(url)
+            try:
+                logger.info(url)
 
-            page = await context.new_page()
-            page.set_default_timeout(config.TIMEOUT * 1000)
+                page = await context.new_page()
+                page.set_default_timeout(config.TIMEOUT * 1000)
 
-            async with page.expect_request("**/card.json") as request_info:
-                await page.goto(url, wait_until="domcontentloaded")
+                async with page.expect_request("**/card.json") as request_info:
+                    await page.goto(url, wait_until="domcontentloaded")
 
-            price_element = page.locator('xpath=//ins').first
-            price = await price_element.text_content()
+                price_element = page.locator('xpath=//ins').first
+                price = await price_element.text_content()
 
-            rating_element = page.locator('[class*="productReviewRating"]')
-            rating = await rating_element.text_content()
+                rating_element = page.locator('[class*="productReviewRating"]')
+                rating = await rating_element.text_content()
 
-            photo_element = page.locator('img[loading*="eager"]').first
-            photo_src = await photo_element.get_attribute("src")
-            _, _, cdn_server, vol, part, _, _, _, _ = photo_src.split('/')
-            vol = vol.replace('vol', '')
-            part = part.replace('part', '')
+                photo_element = page.locator('img[loading*="eager"]').first
+                photo_src = await photo_element.get_attribute("src")
+                _, _, cdn_server, vol, part, _, _, _, _ = photo_src.split('/')
+                vol = vol.replace('vol', '')
+                part = part.replace('part', '')
 
-            request = await request_info.value
-            response = await request.response()
+                request = await request_info.value
+                response = await request.response()
 
-            re_json = await response.json()
+                re_json = await response.json()
 
-            article = re_json.get('nm_id')
+                article = re_json.get('nm_id')
 
-            photos = self._get_photos(re_json, cdn_server, vol, part, article)
-            options = self._get_options(re_json)
+                photos = self._get_photos(re_json, cdn_server, vol, part, article)
+                options = self._get_options(re_json)
 
-            brand_name = re_json.get('selling').get('brand_name')
-            sizes = self._get_size(re_json)
+                brand_name = re_json.get('selling').get('brand_name')
+                sizes = self._get_size(re_json)
 
-            if len(rating.split('  ·  ')) == 2:
-                rating, count_feedback = rating.split('  ·  ')
-            else:
-                rating, count_feedback = 'Нет оценок', 'Нет оценок'
+                if len(rating.split('  ·  ')) == 2:
+                    rating, count_feedback = rating.split('  ·  ')
+                else:
+                    rating, count_feedback = 'Нет оценок', 'Нет оценок'
 
-            result_dict = {
-                'url': f"https://www.wildberries.ru/catalog/{article}/detail.aspx",
-                'article': article,
-                'name': re_json.get('imt_name'),
-                'price': price.replace('\xa0', ''),
-                'description': re_json.get('description'),
-                'photos': photos,
-                'options': options,
-                'brand_name': brand_name if brand_name else '-',
-                'brand_url': f"https://www.wildberries.ru/brands/{brand_name.lower()}" if brand_name else '-',
-                'sizes': sizes,
-                'rating': rating,
-                'count_feedback': count_feedback
-            }
+                result_dict = {
+                    'url': f"https://www.wildberries.ru/catalog/{article}/detail.aspx",
+                    'article': article,
+                    'name': re_json.get('imt_name'),
+                    'price': price.replace('\xa0', ''),
+                    'description': re_json.get('description'),
+                    'photos': photos,
+                    'options': options,
+                    'brand_name': brand_name if brand_name else '-',
+                    'brand_url': f"https://www.wildberries.ru/brands/{brand_name.lower()}" if brand_name else '-',
+                    'sizes': sizes,
+                    'rating': rating,
+                    'count_feedback': count_feedback
+                }
 
-            await page.close()
-            return result_dict
+            except Exception as e:
+                logger.error(f"Необработанная ошибка при обработке {url}: {e}")
+                return None
+
+            finally:
+                await page.close()
+                return result_dict
 
     def find_price(self, obj):
         if isinstance(obj, dict):
